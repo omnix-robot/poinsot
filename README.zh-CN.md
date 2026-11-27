@@ -16,6 +16,10 @@
   <a href="#算法">算法</a>
 </p>
 
+<p align="center"><a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="同一段真机遥操作录制：OmniLink Lite 主臂经 Poinsot 实时驱动 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0 与 NERO 的双臂"></a></p>
+
+<p align="center"><sub>同一段真机遥操作录制：左上的 OmniLink Lite 主臂经 Poinsot 实时驱动七款机器人的双臂。点图看完整视频。</sub></p>
+
 Poinsot 把主臂关节角实时映射为从臂关节角。它支持不同尺寸和关节布局的 **6 轴、7 轴人形机械臂**，从 URDF 提取肩、肘、腕的几何特征和关节限位。每条臂标定一次末端朝向，就可以与其他已标定的机械臂配对。
 
 | 实现 | 用途 |
