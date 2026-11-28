@@ -16,9 +16,9 @@
   <a href="#algorithm">Algorithm</a>
 </p>
 
-<p align="center"><a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0 and NERO through Poinsot in real time"></a></p>
+<p align="center"><a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0, NERO and CArm D3 through Poinsot in real time"></a></p>
 
-<p align="center"><sub>One real teleoperation recording: the OmniLink Lite master (top left) drives the arms of seven robots through Poinsot in real time. Click for the full video.</sub></p>
+<p align="center"><sub>One real teleoperation recording: the OmniLink Lite master (left) drives the arms of eight robots through Poinsot in real time. Click for the full video.</sub></p>
 
 Poinsot maps master arm joint angles to follower arm joint angles in real time. It supports **6- and 7-axis anthropomorphic arms** with different dimensions and joint layouts. The library reads shoulder, elbow, and wrist geometry and joint limits from each arm’s URDF. Calibrate each arm’s end-effector orientation once, then pair it with any other calibrated arm.
 
