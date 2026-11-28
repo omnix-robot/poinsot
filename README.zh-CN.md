@@ -1,7 +1,7 @@
 # Poinsot
 
 <p align="center">
-  <img src="docs/logo.svg" alt="Poinsot" width="144">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="Poinsot" width="132"></picture>
 </p>
 
 <p align="center"><strong>面向异构机械臂的遥操作逆运动学库</strong></p>

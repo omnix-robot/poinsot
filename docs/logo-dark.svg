@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="134 44 755 929" width="755" height="929" role="img">
+<title>Poinsot</title>
+<desc>Poinsot library mark: an inertia ellipsoid spinning about its short axis. Flat two-tone emblem, transparent background.</desc>
+<g transform="rotate(-16 512 518)">
+<ellipse cx="541.49" cy="822.96" rx="202.75" ry="29.7" fill="#9BA3A7" opacity="0.18"/>
+<line x1="512" y1="815.96" x2="512" y2="963.44" stroke="#9BA3A7" stroke-width="13.31" stroke-linecap="butt"/>
+<circle cx="512" cy="963.44" r="9.58" fill="#9BA3A7"/>
+<defs><clipPath id="poinsot-a-body-dark"><ellipse cx="512" cy="518" rx="368.64" ry="296.96"/></clipPath></defs>
+<ellipse cx="512" cy="518" rx="368.64" ry="296.96" fill="#9BA3A7"/>
+<g clip-path="url(#poinsot-a-body-dark)">
+<ellipse cx="512" cy="464.55" rx="376.01" ry="291.02" fill="#DCDFE0"/>
+</g>
+<ellipse cx="512" cy="518" rx="368.64" ry="296.96" fill="none" stroke="#9BA3A7" stroke-width="4.1"/>
+<line x1="512" y1="220.04" x2="512" y2="52.08" stroke="#9BA3A7" stroke-width="13.31" stroke-linecap="butt"/>
+<circle cx="512" cy="52.08" r="9.58" fill="#9BA3A7"/>
+</g>
+</svg>
