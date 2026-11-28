@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-<a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0, NERO and CArm D3 through Poinsot in real time"></a>
+<a href="docs/media/poinsot_demo.mp4"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/poinsot_demo_dark.webp"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0, NERO and CArm D3 through Poinsot in real time"></picture></a>
 
 <sub>One real teleoperation recording: the OmniLink Lite master (left) drives the arms of eight robots through Poinsot in real time. Click for the full video.</sub>
 

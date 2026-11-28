@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-<a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="同一段真机遥操作录制：OmniLink Lite 主臂经 Poinsot 实时驱动 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0、NERO 与 CArm D3 的双臂"></a>
+<a href="docs/media/poinsot_demo.mp4"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/poinsot_demo_dark.webp"><img src="docs/media/poinsot_demo.webp" width="100%" alt="同一段真机遥操作录制：OmniLink Lite 主臂经 Poinsot 实时驱动 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0、NERO 与 CArm D3 的双臂"></picture></a>
 
 <sub>同一段真机遥操作录制：左侧的 OmniLink Lite 主臂经 Poinsot 实时驱动八款机器人的双臂。点图看完整视频。</sub>
 
