@@ -1,31 +1,16 @@
-# Poinsot
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme-banner-en-dark.webp"><img src="docs/media/readme-banner-en-light.webp" width="100%" alt="Poinsot — inverse kinematics for cross-robot arm teleoperation. Python · C99 · Apache-2.0"></picture>
 
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="Poinsot" width="132"></picture>
-</p>
+**English** · [简体中文](README.zh-CN.md)
 
-<p align="center"><strong>Inverse kinematics for cross-robot arm teleoperation</strong></p>
+<a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0, NERO and CArm D3 through Poinsot in real time"></a>
 
-<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+<sub>One real teleoperation recording: the OmniLink Lite master (left) drives the arms of eight robots through Poinsot in real time. Click for the full video.</sub>
 
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#python-api">Python API</a> ·
-  <a href="#c99-integration">C99 integration</a> ·
-  <a href="#end-effector-orientation-calibration">Calibration</a> ·
-  <a href="#algorithm">Algorithm</a>
-</p>
+Poinsot maps master arm joint angles to follower arm joint angles in real time.
 
-<p align="center"><a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0, NERO and CArm D3 through Poinsot in real time"></a></p>
-
-<p align="center"><sub>One real teleoperation recording: the OmniLink Lite master (left) drives the arms of eight robots through Poinsot in real time. Click for the full video.</sub></p>
-
-Poinsot maps master arm joint angles to follower arm joint angles in real time. It supports **6- and 7-axis anthropomorphic arms** with different dimensions and joint layouts. The library reads shoulder, elbow, and wrist geometry and joint limits from each arm’s URDF. Calibrate each arm’s end-effector orientation once, then pair it with any other calibrated arm.
-
-| Implementation | Use |
-| --- | --- |
-| [**Python**](python/) | NumPy reference implementation for integration, simulation, and validation |
-| [**C99**](cpp/) | Runs in a control loop or through the Python API, with no external dependencies or dynamic memory allocation |
+- **One master, many followers.** Pair a calibrated master with any calibrated 6- or 7-axis anthropomorphic follower, even when the arms differ in size and joint layout.
+- **Geometry from URDF.** Shoulder, elbow and wrist geometry and joint limits come from each arm’s URDF. Calibrate each arm’s end-effector orientation once.
+- **Python and C99.** A NumPy reference implementation in [python/](python/) for integration, simulation and validation, and a [C99](cpp/) core with no external dependencies or dynamic memory allocation that runs in a control loop or behind the same Python API.
 
 ## Quick start
 
@@ -61,12 +46,10 @@ Create `teleop.json` and replace the example URDF paths and link names with thos
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `urdf`, `base`, `tip` | URDF file path, base link, and tip link of the kinematic chain |
-| `side` | Arm side, either `left` or `right` |
-| `mount_rpy_deg` | Roll, pitch, and yaw of the base frame relative to the body frame, in degrees. In the body frame, X points forward, Y points left, and Z points up |
-| `tip_xyz` | Optional tool center point (TCP) offset in the `tip` link frame, in meters |
+- `urdf`, `base`, `tip` — URDF file path, base link and tip link of the kinematic chain
+- `side` — arm side, `left` or `right`
+- `mount_rpy_deg` — roll, pitch and yaw of the base frame relative to the body frame, in degrees. The body frame has X forward, Y left and Z up
+- `tip_xyz` — optional tool center point (TCP) offset in the `tip` link frame, in meters
 
 You can also use separate configuration files. Pass the master file first and the follower file second to the CLI commands or `from_config()`.
 
@@ -145,29 +128,24 @@ See the API declarations and return codes in [poinsot.h](cpp/poinsot.h) and [sha
 
 In the shared `poinsot_hand_v1` frame, **Z points toward the fingertips**, **X is the outward palm normal**, and Y completes the right-handed frame. For a gripper, use its extension direction for Z and the normal of the palm surface that is perpendicular to the opening and closing direction for X. For a master handle, use the orientation of the operator’s hand while holding it.
 
-| Method | Use |
-| --- | --- |
-| `pose` | Record joint angles at a known pose. Use options such as `--fingers forward --palm down` to describe the hand orientation |
-| `axes` | Specify directions in the tip link frame, for example `--fingers +z --palm -x` |
-| `transfer` | Reuse a validated pair calibration with `--master-old-rpy` and `--follower-old-rpy` |
+- `pose` — record joint angles at a known pose, and describe the hand with options such as `--fingers forward --palm down`
+- `axes` — give directions in the tip link frame, for example `--fingers +z --palm -x`
+- `transfer` — reuse a validated pair calibration with `--master-old-rpy` and `--follower-old-rpy`
 
 Add `--write` to save the calibration to the configuration. Run `poinsot-calib-hand --help` for the available options.
 
 ## Algorithm
 
-```mermaid
-flowchart LR
-    A[Master joint angles] --> B[Reference configuration]
-    B --> C[Target end-effector pose]
-    C --> D[Follower joint angles]
-```
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme-flow-en-dark.webp"><img src="docs/media/readme-flow-en-light.webp" width="100%" alt="Master joint angles → reference configuration → target end-effector pose → follower joint angles"></picture>
 
-1. **Reference configuration.** Match the master arm’s upper-arm and forearm directions and elbow axis, then fit the hand orientation within the follower’s wrist joint limits.
-2. **Target pose.** Scale the wrist center displacement using the ratio of the arms’ shoulder-to-wrist lengths at full extension. Combine the mapped wrist center with the reference hand orientation and TCP offset.
-3. **Inverse kinematics.** Warm-start from the follower’s previous joint angles and solve for the target pose subject to joint limits and the reference configuration.
+- **Reference configuration.** Match the master arm’s upper-arm and forearm directions and elbow axis, then fit the hand orientation within the follower’s wrist joint limits.
+- **Target pose.** Scale the wrist center displacement by the ratio of the arms’ shoulder-to-wrist lengths at full extension, then combine the mapped wrist center with the reference hand orientation and TCP offset.
+- **Inverse kinematics.** Warm-start from the follower’s previous joint angles and solve for the target pose subject to joint limits and the reference configuration.
 
 At engagement, Poinsot evaluates elbow configurations using the follower’s current pose and the remaining travel in the elbow’s bending direction. See the defaults and model API in [teleop.py](python/teleop.py).
 
 ## License
 
 Poinsot is licensed under the [Apache License 2.0](LICENSE).
+
+<sub>Developed by [OMNI-X Robotics](https://www.omnix-robot.com) for the [OmniLink](https://www.omnix-robot.com/omnilink/lite) teleoperation masters.</sub>

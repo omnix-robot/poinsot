@@ -1,31 +1,16 @@
-# Poinsot
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme-banner-zh-dark.webp"><img src="docs/media/readme-banner-zh-light.webp" width="100%" alt="Poinsot：面向异构机械臂的遥操作逆运动学库。Python · C99 · Apache-2.0"></picture>
 
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="Poinsot" width="132"></picture>
-</p>
+[English](README.md) · **简体中文**
 
-<p align="center"><strong>面向异构机械臂的遥操作逆运动学库</strong></p>
+<a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="同一段真机遥操作录制：OmniLink Lite 主臂经 Poinsot 实时驱动 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0、NERO 与 CArm D3 的双臂"></a>
 
-<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+<sub>同一段真机遥操作录制：左侧的 OmniLink Lite 主臂经 Poinsot 实时驱动八款机器人的双臂。点图看完整视频。</sub>
 
-<p align="center">
-  <a href="#快速上手">快速上手</a> ·
-  <a href="#python-api">Python API</a> ·
-  <a href="#c99-集成">C99 集成</a> ·
-  <a href="#末端姿态标定">末端姿态标定</a> ·
-  <a href="#算法">算法</a>
-</p>
+Poinsot 把主臂关节角实时映射为从臂关节角。
 
-<p align="center"><a href="docs/media/poinsot_demo.mp4"><img src="docs/media/poinsot_demo.webp" width="100%" alt="同一段真机遥操作录制：OmniLink Lite 主臂经 Poinsot 实时驱动 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0、NERO 与 CArm D3 的双臂"></a></p>
-
-<p align="center"><sub>同一段真机遥操作录制：左侧的 OmniLink Lite 主臂经 Poinsot 实时驱动八款机器人的双臂。点图看完整视频。</sub></p>
-
-Poinsot 把主臂关节角实时映射为从臂关节角。它支持不同尺寸和关节布局的 **6 轴、7 轴人形机械臂**，从 URDF 提取肩、肘、腕的几何特征和关节限位。每条臂标定一次末端朝向，就可以与其他已标定的机械臂配对。
-
-| 实现 | 用途 |
-| --- | --- |
-| [**Python**](python/) | 基于 NumPy 的参考实现，用于接入、仿真和验证 |
-| [**C99**](cpp/) | 无外部依赖和动态内存分配，可嵌入控制循环，也可由 Python 调用 |
+- **一套主臂，多种从臂。** 已标定的主臂可以和任意已标定的 6 轴、7 轴人形机械臂配对，尺寸和关节布局不同也可以。
+- **几何取自 URDF。** 肩、肘、腕的几何特征和关节限位从各臂的 URDF 读取，每条臂只需标定一次末端朝向。
+- **Python 与 C99。** [python/](python/) 是基于 NumPy 的参考实现，用于接入、仿真和验证；[C99](cpp/) 核心无外部依赖、无动态内存分配，可嵌入控制循环，也可经同一套 Python 接口调用。
 
 ## 快速上手
 
@@ -61,12 +46,10 @@ python -m pip install git+https://github.com/omnix-robot/poinsot.git
 }
 ```
 
-| 字段 | 含义 |
-| --- | --- |
-| `urdf`、`base`、`tip` | URDF 文件路径、运动链起点及末端连杆 |
-| `side` | 臂侧，取 `left` 或 `right` |
-| `mount_rpy_deg` | 基座系相对身体系的滚转、俯仰、偏航角。身体系约定为 X 前、Y 左、Z 上 |
-| `tip_xyz` | 可选，TCP 相对 `tip` 连杆原点的位置，单位为米 |
+- `urdf`、`base`、`tip`：URDF 文件路径、运动链起点及末端连杆
+- `side`：臂侧，取 `left` 或 `right`
+- `mount_rpy_deg`：基座系相对身体系的滚转、俯仰、偏航角，单位为度。身体系约定为 X 前、Y 左、Z 上
+- `tip_xyz`：可选，TCP 相对 `tip` 连杆原点的位置，单位为米
 
 也可以把两条臂写在独立的配置文件中，按主臂、从臂的顺序传入命令或 `from_config()`。
 
@@ -145,29 +128,24 @@ int track(const double *q_master, double *q_out) {
 
 统一的手部坐标系 `poinsot_hand_v1` 以 **Z 轴指向指尖**，**X 轴为掌心向外的法线**，Y 轴按右手规则确定。对夹爪，以夹爪伸出方向作为 Z 轴，以垂直于开合方向的掌面确定 X 轴。对主臂手柄，以操作者握持时的手部朝向为准。
 
-| 方式 | 用法 |
-| --- | --- |
-| `pose` | 采集一组关节角。可用 `--fingers forward --palm down` 描述该姿态下的手指与掌心方向 |
-| `axes` | 直接指定末端连杆系中的方向，例如 `--fingers +z --palm -x` |
-| `transfer` | 从已经验证过的主从成对标定迁移，提供 `--master-old-rpy` 与 `--follower-old-rpy` |
+- `pose`：采集一组关节角，可用 `--fingers forward --palm down` 描述该姿态下的手指与掌心方向
+- `axes`：直接指定末端连杆系中的方向，例如 `--fingers +z --palm -x`
+- `transfer`：从已经验证过的主从成对标定迁移，提供 `--master-old-rpy` 与 `--follower-old-rpy`
 
 标定工具用 `--write` 将结果写入配置。可用 `poinsot-calib-hand --help` 查看完整参数。
 
 ## 算法
 
-```mermaid
-flowchart LR
-    A[主臂关节角] --> B[构型参考]
-    B --> C[末端目标]
-    C --> D[从臂关节角]
-```
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme-flow-zh-dark.webp"><img src="docs/media/readme-flow-zh-light.webp" width="100%" alt="主臂关节角 → 构型参考 → 末端目标位姿 → 从臂关节角"></picture>
 
-1. **构型参考**。匹配主臂上臂、前臂方向和肘轴，再在腕部关节限位内拟合手部朝向。
-2. **末端目标**。按两臂伸直时的肩腕长度比映射腕心，结合参考构型的手部朝向和 TCP 偏移得到目标位姿。
-3. **末端逆解**。以从臂上一拍的关节角热启动，结合关节限位与构型参考求解目标位姿。
+- **构型参考。** 匹配主臂上臂、前臂方向和肘轴，再在腕部关节限位内拟合手部朝向。
+- **末端目标。** 按两臂伸直时的肩腕长度比映射腕心，结合参考构型的手部朝向和 TCP 偏移得到目标位姿。
+- **末端逆解。** 以从臂上一拍的关节角热启动，结合关节限位与构型参考求解目标位姿。
 
 接合时评估肘部构型分支，并结合从臂当前姿态和弯肘方向的剩余行程选支。默认参数和模型接口见 [teleop.py](python/teleop.py)。
 
 ## 许可证
 
 本项目使用 [Apache License 2.0](LICENSE)。
+
+<sub>由 [OMNI-X 全为具身](https://www.omnix-robot.com) 为 [OmniLink](https://www.omnix-robot.com/omnilink/lite) 遥操作主臂开发。</sub>
