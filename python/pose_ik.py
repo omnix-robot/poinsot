@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .geometry import cross_rows, so3_log
+from .geometry import _unit_jac, cross_rows, so3_log, unit
 
 # L = κ·ℓ(ℓ = 从臂伸直肩腕长度),κ 取自参考臂 ℓ = 0.5743 m 时 L = 0.14 m(= 位置 50 : 姿态 1 的权重比);
 # 全从臂对比:固定 0.14 / 按臂长 / 运动学特征长度三种取法,7 轴臂各项差异在小数点后一两位。
@@ -77,9 +77,21 @@ class PoseIK:
         self.P = mu * np.asarray(w_post, float)[:self.n] ** 2
 
     def _pose(self, q, T):
-        O, Z, tip, R = self.fk(q)[:4]
+        return self._pose_residual(q, T)
+
+    def _pose_residual(self, q, T, elbow=None):
+        frames = self.fk(q)
+        O, Z, tip, R = frames[:4]
         e = np.concatenate([(T[:3, 3] - tip) / self.L, so3_log(T[:3, :3] @ R.T)])
         J = np.vstack([cross_rows(Z, tip - O).T / self.L, Z.T])
+        if elbow is not None:
+            shoulder, joint_count, direction, weight = elbow
+            E = frames[4]
+            dE = np.zeros((3, self.n))
+            dE[:, :joint_count] = cross_rows(Z[:joint_count], E - O[:joint_count]).T
+            Ju, u = _unit_jac(E - shoulder, dE)
+            e = np.r_[e, weight * (direction - u)]
+            J = np.vstack([J, weight * Ju])
         return e, J
 
     def box(self, q_ref):
@@ -92,8 +104,8 @@ class PoseIK:
             hi = np.where(empty, lo, hi)
         return lo, hi
 
-    def solve(self, T, q_seed, q_ref, *, continuity=0.0, max_step=None):
-        """求解本帧位姿。max_step 为围绕 q_seed 的每轴最大变化量 [rad]。"""
+    def solve(self, T, q_seed, q_ref, *, continuity=0.0, max_step=None, elbow=None):
+        """elbow 可选 (肩心, 肘关节下标, 方向权重)，max_step 为单帧每轴增量 [rad]。"""
         q_ref = np.asarray(q_ref, float)
         q_seed = np.asarray(q_seed, float)
         lo, hi = self.box(q_ref)
@@ -105,9 +117,16 @@ class PoseIK:
             frame_hi = np.minimum(self.upper, previous + max_step)
             # 补偿盒与本帧可行域分离时,该轴取最近的可行边界。
             lo, hi = np.clip(lo, frame_lo, frame_hi), np.clip(hi, frame_lo, frame_hi)
+        if elbow is None:
+            evaluate = self._pose
+        else:
+            shoulder, joint_count, weight = elbow
+            direction = unit(self.fk(q_ref)[4] - shoulder)
+            task = (shoulder, joint_count, direction, weight)
+            evaluate = lambda q, T: self._pose_residual(q, T, task)
         P = self.P
         q = np.clip(q_seed, lo, hi)
-        e, J = self._pose(q, T)
+        e, J = evaluate(q, T)
         cost = e @ e + (q_ref - q) @ (P * (q_ref - q))
         if continuity:
             delta = q_seed - q
@@ -122,7 +141,7 @@ class PoseIK:
             H = J.T @ J + regularization + lam * identity
             dq = box_qp(H, g, lo - q, hi - q)
             qn = q + dq
-            en, Jn = self._pose(qn, T)
+            en, Jn = evaluate(qn, T)
             cn = en @ en + (q_ref - q - dq) @ (P * (q_ref - q - dq))
             if continuity:
                 delta = q_seed - qn

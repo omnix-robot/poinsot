@@ -45,6 +45,13 @@ def unit(v):
     return v / n if n > 1e-12 else v * 0.0
 
 
+def _unit_jac(v, dv):
+    """d(v/|v|) = (I − uuᵀ) dv / |v|;dv 为 (3, n)。"""
+    nv = np.linalg.norm(v)
+    u = v / nv
+    return (dv - np.outer(u, u @ dv)) / nv, u
+
+
 def lsq_point(lines):
     """一组直线 (p, d)(d 为单位方向)的最小二乘交点、最大残差与 3×3 法矩阵条件数。
     解 [Σ(I − ddᵀ)] x = Σ(I − ddᵀ) p。"""

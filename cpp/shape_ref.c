@@ -7,7 +7,7 @@
 #include <string.h>
 
 #define N PIK_MAXN
-#define MAXR (9 + N)                    /* 残差最多:u 3 + f 3 + 铰轴 3 + 上一帧项(肩肘,≤ N) */
+#define MAXR (9 + N)
 
 /* pose_ik.c 导出的同一份 box_qp 与 so3_log */
 void pik__box_qp(int n, const double H[PIK_MAXN][PIK_MAXN], const double *g, const double *lo, const double *hi, double *x);
@@ -131,8 +131,6 @@ static int arm_res(const ctx_t *c, const double *q, double *e, double J[MAXR][N]
     return 9;
 }
 
-/* 每拍第一层:形状残差 + w_prev·(qprev − q)(肩肘)。肩奇异(J1、J3 轴共线)时形状对"J1 正转、J3 反转"不敏感,
-   没有这一项解会沿该方向滑动、翻到等价解;非奇异时形状项远大于它。与 Python ShapeRef._arm_residual_prev 一致 */
 static int arm_res_prev(const ctx_t *c, const double *q, double *e, double J[MAXR][N]) {
     const int m = arm_res(c, q, e, J), n = c->s->f.k.n, el = c->s->f.el;
     const double w = c->s->w_prev;
@@ -224,7 +222,7 @@ int sr_check(const sr_model *s) {
     return SR_OK;
 }
 
-int sr__step(const sr_model *s, sr_state *st, const double *qm, int iters, double max_step, double *q_out) {
+int sr_step(const sr_model *s, sr_state *st, const double *qm, int iters, double *q_out) {
     const sr_arm *M = &s->m, *F = &s->f;
     if (iters <= 0) return SR_ERR_ITERS;
     if (!finite_n(qm, M->k.n) || !finite_n(st->q, F->k.n)) return SR_ERR_INPUT;
@@ -262,10 +260,6 @@ int sr__step(const sr_model *s, sr_state *st, const double *qm, int iters, doubl
         lo[i] = F->k.lower[i];
         hi[i] = F->k.upper[i];
         q[i] = st->q[i] < lo[i] ? lo[i] : (st->q[i] > hi[i] ? hi[i] : st->q[i]);
-        if (max_step > 0.0) {
-            lo[i] = fmax(lo[i], q[i] - max_step);
-            hi[i] = fmin(hi[i], q[i] + max_step);
-        }
     }
     memcpy(c.qprev, q, sizeof(double) * n);
     const double c_aug = lm(n, q, arm_res_prev, &c, lo, hi, iters);
@@ -292,10 +286,6 @@ int sr__step(const sr_model *s, sr_state *st, const double *qm, int iters, doubl
     st->err_hand = sqrt(c_hand);
     if (q_out && q_out != st->q) memcpy(q_out, q, sizeof(double) * n);
     return SR_OK;
-}
-
-int sr_step(const sr_model *s, sr_state *st, const double *qm, int iters, double *q_out) {
-    return sr__step(s, st, qm, iters, 0.0, q_out);
 }
 
 /* 接合选支用:只解第一层(肩肘),不锁铰轴符号、不解腕(与 ShapeRef._arm_stage 相同)。q0 应已在限位内。 */

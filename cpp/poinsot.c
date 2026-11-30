@@ -8,8 +8,7 @@
 
 #define N PIK_MAXN
 #define MAX_SEEDS 5
-/* 构型参考与末端逆解共用 3° 的单帧关节增量上限。对应 python/teleop.py。 */
-#define TRACK_MAX_STEP (3.0 * M_PI / 180.0)
+#define ELBOW_WEIGHT 1.5
 /* 接合选支常量,与 Python ShapeRef 一致 */
 #define EQUIV_TOL 0.02  /* 两支上臂、前臂方向差都小于它 [rad] 才算同形状 */
 #define ROOM_TOL  1e-6  /* 剩余行程差在此以内视为相同 [rad] */
@@ -20,9 +19,11 @@
 
 static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
-int sr__step(const sr_model *s, sr_state *st, const double *qm, int iters, double max_step, double *q_out);
 void pik__solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
-                double continuity, double max_step, double *q_out, pik_info *info);
+                double continuity, const sr_arm *arm, double elbow_weight,
+                double *q_out, pik_info *info);
+
+static double dot3(const double a[3], const double b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 int poinsot_check(const poinsot_model *m) {
     if (m->ik.n != m->sr.f.k.n || m->iters_ref <= 0 || m->iters_engage <= 0 || m->ik.iters <= 0) return SR_ERR_MODEL;
@@ -32,12 +33,27 @@ int poinsot_check(const poinsot_model *m) {
 
 void poinsot_target(const poinsot_model *m, const double *qm, const double *q_ref, double T[16]) {
     const sr_arm *M = &m->sr.m, *F = &m->sr.f;
-    double Rm[9], Wm[3], tip[3], Rf[9], Wf[3], Rd[9], t[9], d[3], v[3], Wd[3];
-    sr_fk(M, qm, NULL, Rm, NULL, Wm);
+    double Rm[9], Em[3], Wm[3], tip[3], Rf[9], Wf[3], Rd[9], t[9], d[3], v[3], Wd[3];
+    double Ef0[3], Wf0[3], zero[N] = {0.0};
+    sr_fk(M, qm, NULL, Rm, Em, Wm);
     sr_fk(F, q_ref, tip, Rf, NULL, Wf);
-    for (int r = 0; r < 3; r++) d[r] = Wm[r] - M->S[r];
-    for (int r = 0; r < 3; r++)                 /* W_d = S_f + k R_b (W_m - S_m) */
-        Wd[r] = F->S[r] + m->k * (m->sr.Rb[3 * r] * d[0] + m->sr.Rb[3 * r + 1] * d[1] + m->sr.Rb[3 * r + 2] * d[2]);
+    sr_fk(F, zero, NULL, NULL, Ef0, Wf0);
+    double upper[3], fore[3], upper_f[3], fore_f[3];
+    for (int r = 0; r < 3; r++) {
+        upper[r] = Em[r] - M->S[r];
+        fore[r] = Wm[r] - Em[r];
+        upper_f[r] = Ef0[r] - F->S[r];
+        fore_f[r] = Wf0[r] - Ef0[r];
+    }
+    const double nu = sqrt(dot3(upper, upper)), nf = sqrt(dot3(fore, fore));
+    if (nu > 1e-12 && nf > 1e-12) {
+        const double su = sqrt(dot3(upper_f, upper_f)) / nu;
+        const double sf = sqrt(dot3(fore_f, fore_f)) / nf;
+        for (int r = 0; r < 3; r++) d[r] = su * upper[r] + sf * fore[r];
+    } else {
+        for (int r = 0; r < 3; r++) d[r] = m->k * (Wm[r] - M->S[r]);
+    }
+    for (int r = 0; r < 3; r++) Wd[r] = F->S[r] + dot3(m->sr.Rb + 3 * r, d);
     if (m->rot_from_ref) {
         memcpy(Rd, Rf, sizeof Rd);
     } else {                                    /* (R_b R_m) R_hand */
@@ -60,13 +76,13 @@ void poinsot_target(const poinsot_model *m, const double *qm, const double *q_re
 
 /* 参考 -> 目标 -> 逆解,成功才提交 */
 static int finish(const poinsot_model *m, poinsot_state *st, const sr_state *srs, const double *qm,
-                  const double *seed, double max_step, double *q_out) {
+                  const double *seed, double *q_out) {
     const int n = m->ik.n;
     double qc[N] = {0}, T[16], q[N] = {0};
     pik_info info;
     for (int i = 0; i < n; i++) qc[i] = clampd(srs->q[i], m->ik.lower[i], m->ik.upper[i]);
     poinsot_target(m, qm, qc, T);
-    pik__solve(&m->ik, T, seed, srs->q, 0.0, max_step, q, &info);
+    pik__solve(&m->ik, T, seed, srs->q, 0.0, &m->sr.f, ELBOW_WEIGHT, q, &info);
     for (int i = 0; i < n; i++) if (!isfinite(q[i])) return SR_ERR_SOLVE;
     st->sr = *srs;
     memcpy(st->q, q, sizeof(double) * n);
@@ -103,7 +119,6 @@ static int add_seed(const pik_model *k, int el, double seeds[][N], int *ns, doub
     return 1;
 }
 
-static double dot3(const double a[3], const double b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 /* 两向量夹角余弦写入 *c;任一范数过小或结果非有限返回 0(调用方据此不做判断)。与 Python _cos 一致 */
 static int cos3(const double a[3], const double b[3], double *c) {
@@ -236,13 +251,13 @@ int poinsot_engage(const poinsot_model *m, poinsot_state *st, const double *qm, 
     if (rc != SR_OK) return rc;
     double seed[N];
     for (int i = 0; i < n; i++) seed[i] = clampd(srs.q[i], K->lower[i], K->upper[i]);
-    return finish(m, st, &srs, qm, seed, 0.0, q_out);
+    return finish(m, st, &srs, qm, seed, q_out);
 }
 
 int poinsot_step(const poinsot_model *m, poinsot_state *st, const double *qm, double *q_out) {
     if (!st->engaged) return POINSOT_ERR_NOT_ENGAGED;
     sr_state srs = st->sr;
-    int rc = sr__step(&m->sr, &srs, qm, m->iters_ref, TRACK_MAX_STEP, NULL);
+    int rc = sr_step(&m->sr, &srs, qm, m->iters_ref, NULL);
     if (rc != SR_OK) return rc;
-    return finish(m, st, &srs, qm, st->q, TRACK_MAX_STEP, q_out);
+    return finish(m, st, &srs, qm, st->q, q_out);
 }

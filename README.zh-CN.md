@@ -87,6 +87,14 @@ cmake --build build
 export POINSOT_LIB="$PWD/build/libpoinsot.so"
 ```
 
+在 Windows 上，从 Visual Studio Developer PowerShell 执行以下命令。
+
+```powershell
+cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+$env:POINSOT_LIB = (Resolve-Path .\build\poinsot.dll).Path
+```
+
 ```python
 from poinsot.cbackend import PoinsotC
 
@@ -139,8 +147,8 @@ int track(const double *q_master, double *q_out) {
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme-flow-zh-dark.webp"><img src="docs/media/readme-flow-zh-light.webp" width="100%" alt="主臂关节角 → 构型参考 → 末端目标位姿 → 从臂关节角"></picture>
 
 - **构型参考。** 匹配主臂上臂、前臂方向和肘轴，再在腕部关节限位内拟合手部朝向。
-- **末端目标。** 按两臂伸直时的肩腕长度比映射腕心，结合参考构型的手部朝向和 TCP 偏移得到目标位姿。
-- **末端逆解。** 以从臂上一拍的关节角热启动，结合关节限位与构型参考求解目标位姿。
+- **末端目标。** 将主臂上臂和前臂方向映射到从臂基座系。从从臂肩心出发，沿两个方向依次走对应的从臂段长，得到目标腕心。再结合参考构型的手部朝向和 TCP 偏移得到目标位姿。
+- **末端逆解。** 以从臂上一拍的关节角热启动，在关节限位内求解。代价包含末端位姿误差、相对参考构型的关节角偏差和上臂方向误差。关节速度和加速度限制由调用方处理。
 
 接合时评估肘部构型分支，并结合从臂当前姿态和弯肘方向的剩余行程选支。默认参数和模型接口见 [teleop.py](python/teleop.py)。
 

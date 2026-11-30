@@ -3,8 +3,8 @@
 /* poinsot:主从异构遥操作逆解(C99,无依赖,无动态内存)。与 python/teleop.py 对应。
  *
  * 每拍:主臂关节角 qm  ->  ① 构型参考 q_ref = shape_ref(qm)
- *                        ->  ② 目标 T:W_d = S_f + k R_b (W_m - S_m),R_d = R_f(q_ref),p_d = W_d + (tip_f - W_f)|q_ref
- *                        ->  ③ q = pose_ik(T, q_prev, q_ref)
+ *                        ->  ② 目标 T:W_d = S_f + R_b (L1_f u_m + L2_f f_m),R_d = R_f(q_ref),p_d = W_d + (tip_f - W_f)|q_ref
+ *                        ->  ③ q = pose_ik(T, q_prev, q_ref)，同时跟踪参考肘部方向
  * 常量(模型)全部由两臂 URDF 与基座安装角求出,用 Python 端 poinsot.export 生成,或用 _cbackend 现场填充。
  * 速度/加速度限制、通信超时、故障处理不在这里,由执行层负责。
  */
@@ -21,7 +21,7 @@ extern "C" {
 typedef struct {
     sr_model sr;                        /* 构型参考(主从两臂特征量、R_b、R_hand) */
     pik_model ik;                       /* 从臂逆解(L、先验权重、每轴补偿量、迭代次数) */
-    double k;                           /* 行程比 = 从臂伸直肩腕长度 / 主臂伸直肩腕长度 */
+    double k;                           /* 主臂某段长度退化时使用的肩腕行程比 */
     int rot_from_ref;                   /* 1:目标姿态取 q_ref 处手部姿态(默认);0:照搬主臂姿态 R_b R_m R_hand */
     int iters_ref;                      /* 构型参考每步 LM 迭代上限(稳态,默认 10) */
     int iters_engage;                   /* 接合时构型参考迭代上限(默认 200) */
@@ -46,7 +46,7 @@ int poinsot_check(const poinsot_model *m);
  * q_seed:从臂当前关节角(可为 NULL,则用限位内零位);结果写 q_out。失败时返回错误码,st 不变。 */
 int poinsot_engage(const poinsot_model *m, poinsot_state *st, const double *qm, const double *q_seed, double *q_out);
 
-/* 每拍:构型参考与末端逆解各自以上一拍解为中心,每轴最多变化 3°。失败时返回错误码,st 与 q_out 不变。 */
+/* 每拍以各自的上一拍解热启动构型参考与末端逆解。失败时返回错误码，st 与 q_out 不变。 */
 int poinsot_step(const poinsot_model *m, poinsot_state *st, const double *qm, double *q_out);
 
 /* 目标层(诊断/外部使用):主臂 qm 与限位内参考 q_ref -> 从臂末端目标 T(4x4 行优先)。 */

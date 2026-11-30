@@ -16,15 +16,8 @@ from __future__ import annotations
 import numpy as np
 
 from .arm_model import ArmModel, FastArm
-from .geometry import cross_rows, so3_log
+from .geometry import _unit_jac, cross_rows, so3_log
 from .pose_ik import box_qp
-
-
-def _unit_jac(v, dv):
-    """d(v/|v|) = (I − uuᵀ) dv / |v|;dv 为 (3, n)。"""
-    nv = np.linalg.norm(v)
-    u = v / nv
-    return (dv - np.outer(u, u @ dv)) / nv, u
 
 
 def _unit_dot(a, b):
@@ -94,13 +87,12 @@ class ShapeRef:
         return e, J
 
     def _arm_residual_prev(self, q, u_d, f_d, h_d, q_prev):
-        """每拍第一层:形状残差 + w_prev·(q_prev − q)(肩肘)。肩奇异(J1、J3 轴共线)时形状对"J1 正转、J3 反转"不敏感,
-        没有这一项解会沿该方向滑动、翻到等价解(实测 NERO/OpenArm 侧平举时单帧 J1/J3 跳 40–88°);
-        非奇异时形状项远大于它,影响可忽略。"""
         e, J = self._arm_residual(q, u_d, f_d, h_d)
         m = self.F.el + 1
-        Jp = np.zeros((m, self.n)); Jp[:, :m] = self.w_prev * np.eye(m)
-        return np.concatenate([e, self.w_prev * (q_prev[:m] - q[:m])]), np.vstack([J, Jp])
+        Jp = np.zeros((m, self.n))
+        Jp[:, :m] = self.w_prev * np.eye(m)
+        delta = q_prev - q
+        return np.concatenate([e, self.w_prev * delta[:m]]), np.vstack([J, Jp])
 
     def _hand_residual(self, q, R_d):
         """第二步:末端姿态。"""
@@ -114,7 +106,9 @@ class ShapeRef:
         cost, lam = e @ e, 1e-4
         for _ in range(self.iters):
             H = J.T @ J + lam * np.eye(self.n)
-            dq = box_qp(H, J.T @ e, lo - q, hi - q)
+            g = J.T @ e
+            low, high = lo - q, hi - q
+            dq = box_qp(H, g, low, high)
             qn = q + dq
             en, Jn = res(qn)
             if en @ en < cost:
@@ -251,7 +245,7 @@ class ShapeRef:
         saved = (self.q, self.k_hinge, self.err_arm, self.err_hand, self.err)
         self.q, self.k_hinge, self.iters = start, None, iters
         try:
-            return self.__call__(qm)
+            return self(qm)
         except Exception:
             self.q, self.k_hinge, self.err_arm, self.err_hand, self.err = saved   # 末步失败:恢复接合前状态(与 C 一致)
             raise

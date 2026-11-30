@@ -4,8 +4,8 @@
 
 每拍:
   ① q_ref = ShapeRef(qm)                  构型参考:上臂/前臂/手朝向与主臂一致
-  ② T     = WristMap(qm, clip(q_ref))      目标:腕心按肩腕长度比映射,姿态取参考
-  ③ q     = PoseIK(T, q_prev, q_ref)       逆解:末端优先 + 参考先验 + 每轴补偿量
+  ② T     = WristMap(qm, clip(q_ref))      目标:腕心按上臂与前臂分别映射,姿态取参考
+  ③ q     = PoseIK(T, q_prev, q_ref)       逆解:末端与肘部方向 + 参考先验 + 每轴补偿量
 
 启动时从两臂 URDF 与基座安装角自动求出全部常量(ArmModel)。
 速度/加速度限制、通信超时、故障处理由执行层负责。
@@ -21,8 +21,7 @@ from .pose_ik import PoseIK, L_mu_for, default_budget_deg, default_weights
 from .shape_ref import ShapeRef
 from .wrist_map import WristMap
 
-# 构型参考与末端逆解共用每帧关节增量上限。对应 cpp/poinsot.c 的 TRACK_MAX_STEP。
-_TRACK_MAX_STEP = np.radians(3.0)
+_ELBOW_WEIGHT = 1.5
 
 
 @dataclass
@@ -104,9 +103,10 @@ class Poinsot:
     def engaged(self):
         return self.q is not None
 
-    def _finish(self, qm, qr, seed, *, max_step=None):
+    def _finish(self, qm, qr, seed):
         target = self.wm(qm, np.clip(qr, self.lo, self.hi))
-        q = self.ik.solve(target, seed, qr, max_step=max_step)
+        q = self.ik.solve(target, seed, qr,
+                          elbow=(self.F.S, self.F.el, _ELBOW_WEIGHT))
         if not np.all(np.isfinite(q)):
             raise RuntimeError("末端逆解结果非有限")
         result = q.copy()
@@ -127,8 +127,8 @@ class Poinsot:
         sr = self.sr
         saved = (sr.q, sr.k_hinge, sr.err_arm, sr.err_hand, sr.err)
         try:
-            qr = sr(qm, max_step=_TRACK_MAX_STEP)
-            return self._finish(qm, qr, self.q, max_step=_TRACK_MAX_STEP)
+            qr = sr(qm)
+            return self._finish(qm, qr, self.q)
         except Exception:
             sr.q, sr.k_hinge, sr.err_arm, sr.err_hand, sr.err = saved
             raise

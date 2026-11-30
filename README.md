@@ -87,6 +87,14 @@ cmake --build build
 export POINSOT_LIB="$PWD/build/libpoinsot.so"
 ```
 
+On Windows, run the following commands in a Visual Studio Developer PowerShell.
+
+```powershell
+cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+$env:POINSOT_LIB = (Resolve-Path .\build\poinsot.dll).Path
+```
+
 ```python
 from poinsot.cbackend import PoinsotC
 
@@ -139,8 +147,8 @@ Add `--write` to save the calibration to the configuration. Run `poinsot-calib-h
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme-flow-en-dark.webp"><img src="docs/media/readme-flow-en-light.webp" width="100%" alt="Master joint angles → reference configuration → target end-effector pose → follower joint angles"></picture>
 
 - **Reference configuration.** Match the master arm’s upper-arm and forearm directions and elbow axis, then fit the hand orientation within the follower’s wrist joint limits.
-- **Target pose.** Scale the wrist center displacement by the ratio of the arms’ shoulder-to-wrist lengths at full extension, then combine the mapped wrist center with the reference hand orientation and TCP offset.
-- **Inverse kinematics.** Warm-start from the follower’s previous joint angles and solve for the target pose subject to joint limits and the reference configuration.
+- **Target pose.** Map the master’s upper-arm and forearm directions into the follower’s base frame. Starting at the follower’s shoulder center, extend along each direction by the corresponding follower segment length to get the target wrist center. Combine it with the reference hand orientation and TCP offset.
+- **Inverse kinematics.** Warm-start from the follower’s previous joint angles and solve within joint limits. The objective combines end-effector pose error, joint deviation from the reference configuration, and upper-arm direction error relative to that configuration. The calling application handles joint velocity and acceleration limits.
 
 At engagement, Poinsot evaluates elbow configurations using the follower’s current pose and the remaining travel in the elbow’s bending direction. See the defaults and model API in [teleop.py](python/teleop.py).
 

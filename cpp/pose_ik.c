@@ -1,12 +1,14 @@
 /* Copyright 2026 全为具身科技有限公司 (OmniX Robotics)
  * SPDX-License-Identifier: Apache-2.0 */
 /* pose_ik 的 C 实现,见 pose_ik.h。 */
-#include "pose_ik.h"
+#include "shape_ref.h"
 
 #include <math.h>
 #include <string.h>
 
 #define N PIK_MAXN
+#define POSE_ROWS 6
+#define MAX_ROWS 9
 
 /* ---------------------------------------------------------------- 3x3 小工具(行优先) */
 static void mat3_mul(const double *A, const double *B, double *C) {
@@ -83,8 +85,31 @@ static void so3_log(const double *R, double *w) {
     w[0] = f * wx; w[1] = f * wy; w[2] = f * wz;
 }
 
-/* 残差 e(6) 与雅可比 J(6xn):位置行除以 L */
-static void pose_eval(const pik_model *m, const double *q, const double *T, double e[6], double J[6][N]) {
+typedef struct {
+    const sr_arm *arm;
+    double offset;
+    double direction[3];
+    double weight;
+} elbow_task;
+
+/* E_loc 在肘轴上，基座系肘心等于肘关节原点加上沿轴偏移。 */
+static double upper_direction(const elbow_task *task, double O[N][3], double Z[N][3],
+                              double E[3], double u[3]) {
+    double norm2 = 0.0;
+    for (int r = 0; r < 3; r++) {
+        E[r] = O[task->arm->el][r] + task->offset * Z[task->arm->el][r];
+        u[r] = E[r] - task->arm->S[r];
+        norm2 += u[r] * u[r];
+    }
+    const double norm = sqrt(norm2);
+    if (norm <= 1e-12) return 0.0;
+    for (int r = 0; r < 3; r++) u[r] /= norm;
+    return norm;
+}
+
+/* 末端位置、姿态，以及可选的上臂方向残差。 */
+static void pose_eval(const pik_model *m, const double *q, const double *T, const elbow_task *task,
+                      double e[MAX_ROWS], double J[MAX_ROWS][N]) {
     double O[N][3], Z[N][3], tip[3], Rt[9], Rd[9], Re[9];
     fk_full(m, q, O, Z, tip, Rt);
     double iL = 1.0 / m->L;
@@ -104,6 +129,21 @@ static void pose_eval(const pik_model *m, const double *q, const double *T, doub
         J[1][i] = (z[2] * dx - z[0] * dz) * iL;
         J[2][i] = (z[0] * dy - z[1] * dx) * iL;
         J[3][i] = z[0]; J[4][i] = z[1]; J[5][i] = z[2];
+    }
+    if (!task->weight) return;
+    double E[3], u[3];
+    const double norm = upper_direction(task, O, Z, E, u);
+    for (int r = 0; r < 3; r++) {
+        e[POSE_ROWS + r] = norm ? task->weight * (task->direction[r] - u[r]) : 0.0;
+        memset(J[POSE_ROWS + r], 0, sizeof J[0]);
+    }
+    if (!norm) return;
+    for (int i = 0; i < task->arm->el; i++) {
+        const double dx = E[0] - O[i][0], dy = E[1] - O[i][1], dz = E[2] - O[i][2];
+        const double *z = Z[i];
+        const double dE[3] = {z[1] * dz - z[2] * dy, z[2] * dx - z[0] * dz, z[0] * dy - z[1] * dx};
+        const double projection = u[0] * dE[0] + u[1] * dE[1] + u[2] * dE[2];
+        for (int r = 0; r < 3; r++) J[POSE_ROWS + r][i] = task->weight * (dE[r] - u[r] * projection) / norm;
     }
 }
 
@@ -195,9 +235,19 @@ static double prior_cost(const pik_model *m, const double *q, const double *q_re
 }
 
 void pik__solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
-                double continuity, double max_step, double *q_out, pik_info *info) {
+                double continuity, const sr_arm *arm, double elbow_weight,
+                double *q_out, pik_info *info) {
     const int n = m->n;
-    double lo[N], hi[N], q[N], e[6], J[6][N], en[6], Jn[6][N], qn[N];
+    double lo[N], hi[N], q[N], e[MAX_ROWS], J[MAX_ROWS][N], en[MAX_ROWS], Jn[MAX_ROWS][N], qn[N];
+    elbow_task task = {0};
+    if (arm && elbow_weight > 0.0) {
+        double O[N][3], Z[N][3], tip[3], R[9], E[3];
+        task.arm = arm;
+        for (int r = 0; r < 3; r++) task.offset += arm->E_loc[r] * m->axis[arm->el][r];
+        fk_full(m, q_ref, O, Z, tip, R);
+        task.weight = upper_direction(&task, O, Z, E, task.direction) ? elbow_weight : 0.0;
+    }
+    const int rows = task.weight ? MAX_ROWS : POSE_ROWS;
     for (int i = 0; i < n; i++) {               /* 盒子 = 限位 ∩ [q_ref - b, q_ref + b];空交集取最近可行点 */
         lo[i] = m->lower[i]; hi[i] = m->upper[i];
         if (m->use_budget) {
@@ -209,19 +259,11 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
                 lo[i] = hi[i] = c;
             }
         }
-        if (max_step > 0.0) {
-            double previous = fmax(m->lower[i], fmin(m->upper[i], q_seed[i]));
-            double frame_lo = fmax(m->lower[i], previous - max_step);
-            double frame_hi = fmin(m->upper[i], previous + max_step);
-            /* 补偿盒与本帧可行域分离时,该轴取最近的可行边界。 */
-            lo[i] = fmax(frame_lo, fmin(frame_hi, lo[i]));
-            hi[i] = fmax(frame_lo, fmin(frame_hi, hi[i]));
-        }
         q[i] = q_seed[i] < lo[i] ? lo[i] : (q_seed[i] > hi[i] ? hi[i] : q_seed[i]);
     }
-    pose_eval(m, q, T, e, J);
+    pose_eval(m, q, T, &task, e, J);
     double cost = 0.0;
-    for (int r = 0; r < 6; r++) cost += e[r] * e[r];
+    for (int r = 0; r < rows; r++) cost += e[r] * e[r];
     cost += prior_cost(m, q, q_ref, q_seed, continuity);
     double lam = 1e-4;
     int it = 0;
@@ -229,14 +271,14 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
         double g[N], H[N][N], l[N], u[N], dq[N];
         for (int i = 0; i < n; i++) {             /* 末端、构型参考、帧间连续项的负梯度 */
             double v = m->P[i] * (q_ref[i] - q[i]);
-            for (int r = 0; r < 6; r++) v += J[r][i] * e[r];
+            for (int r = 0; r < rows; r++) v += J[r][i] * e[r];
             if (continuity) v += continuity * (q_seed[i] - q[i]);
             g[i] = v;
         }
         for (int i = 0; i < n; i++) {             /* H = J^T J + diag(P) + (continuity + lam) I */
             for (int j = i; j < n; j++) {
                 double v = 0.0;
-                for (int r = 0; r < 6; r++) v += J[r][i] * J[r][j];
+                for (int r = 0; r < rows; r++) v += J[r][i] * J[r][j];
                 H[i][j] = H[j][i] = v;
             }
             H[i][i] += m->P[i] + continuity + lam;
@@ -245,14 +287,14 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
         box_qp(n, H, g, l, u, dq);
         double step = 0.0;
         for (int i = 0; i < n; i++) { qn[i] = q[i] + dq[i]; if (fabs(dq[i]) > step) step = fabs(dq[i]); }
-        pose_eval(m, qn, T, en, Jn);
+        pose_eval(m, qn, T, &task, en, Jn);
         double cn = 0.0;
-        for (int r = 0; r < 6; r++) cn += en[r] * en[r];
+        for (int r = 0; r < rows; r++) cn += en[r] * en[r];
         cn += prior_cost(m, qn, q_ref, q_seed, continuity);
         if (cn < cost) {                          /* LM:代价下降就接受并减小阻尼,否则增大阻尼重试 */
             memcpy(q, qn, sizeof(double) * n);
-            memcpy(e, en, sizeof e);
-            memcpy(J, Jn, sizeof J);
+            memcpy(e, en, sizeof e[0] * rows);
+            memcpy(J, Jn, sizeof J[0] * rows);
             cost = cn;
             lam = lam * 0.3 > 1e-8 ? lam * 0.3 : 1e-8;
             if (step < 1e-6 && lam < 1e-3) { it++; break; }
@@ -270,12 +312,12 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
 
 void pik_solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
                double *q_out, pik_info *info) {
-    pik__solve(m, T, q_seed, q_ref, 0.0, 0.0, q_out, info);
+    pik__solve(m, T, q_seed, q_ref, 0.0, NULL, 0.0, q_out, info);
 }
 
 void pik_solve_with_continuity(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
                                double continuity, double *q_out, pik_info *info) {
-    pik__solve(m, T, q_seed, q_ref, continuity, 0.0, q_out, info);
+    pik__solve(m, T, q_seed, q_ref, continuity, NULL, 0.0, q_out, info);
 }
 
 /* ---------------------------------------------------------------- 供 shape_ref.c 复用(不改变上面任何逻辑) */
