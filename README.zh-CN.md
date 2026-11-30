@@ -2,9 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-<a href="docs/media/poinsot_demo.mp4"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/poinsot_demo_dark.webp"><img src="docs/media/poinsot_demo.webp" width="100%" alt="同一段真机遥操作录制：OmniLink Lite 主臂经 Poinsot 实时驱动 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0、NERO 与 CArm D3 的双臂"></picture></a>
+<a href="docs/media/poinsot_demo.mp4"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/poinsot_demo_dark.webp"><img src="docs/media/poinsot_demo.webp" width="100%" alt="左上角是 OmniLink Lite 主臂，其余七格展示 G1、H1-2、H2、Apollo、TALOS、OpenArm 2.0 和 NERO 同步复现双臂动作"></picture></a>
 
-<sub>同一段真机遥操作录制：左侧的 OmniLink Lite 主臂经 Poinsot 实时驱动八款机器人的双臂。点图看完整视频。</sub>
+<sub>Poinsot 用同一段 OmniLink Lite 主臂编码器录制，为七款机器人分别求解双臂关节角。点击动图可观看完整的 25 秒回放。</sub>
 
 Poinsot 把主臂关节角实时映射为从臂关节角。
 

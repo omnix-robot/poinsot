@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-<a href="docs/media/poinsot_demo.mp4"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/poinsot_demo_dark.webp"><img src="docs/media/poinsot_demo.webp" width="100%" alt="One real teleoperation recording: the OmniLink Lite master drives the arms of G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0, NERO and CArm D3 through Poinsot in real time"></picture></a>
+<a href="docs/media/poinsot_demo.mp4"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/poinsot_demo_dark.webp"><img src="docs/media/poinsot_demo.webp" width="100%" alt="The OmniLink Lite master at top left and seven robots replaying its arm movements: G1, H1-2, H2, Apollo, TALOS, OpenArm 2.0 and NERO"></picture></a>
 
-<sub>One real teleoperation recording: the OmniLink Lite master (left) drives the arms of eight robots through Poinsot in real time. Click for the full video.</sub>
+<sub>Poinsot computes joint angles for both arms of seven robots from the same OmniLink Lite encoder recording. Click the preview to watch the full 25-second replay.</sub>
 
 Poinsot maps master arm joint angles to follower arm joint angles in real time.
 
