@@ -8,7 +8,7 @@
 
 #define N PIK_MAXN
 #define MAX_SEEDS 5
-#define ELBOW_WEIGHT 1.5
+#define ELBOW_WEIGHT 0.5
 /* 接合选支常量,与 Python ShapeRef 一致 */
 #define EQUIV_TOL 0.02  /* 两支上臂、前臂方向差都小于它 [rad] 才算同形状 */
 #define ROOM_TOL  1e-6  /* 剩余行程差在此以内视为相同 [rad] */
@@ -19,8 +19,10 @@
 
 static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
-void pik__solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
-                double continuity, const sr_arm *arm, double elbow_weight,
+int sr__step(const sr_model *s, sr_state *st, const double *qm, int iters, double *q_out, int tracking);
+
+double pik__solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
+                double continuity, const sr_arm *arm, double elbow_weight, int tracking,
                 double *q_out, pik_info *info);
 
 static double dot3(const double a[3], const double b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -76,13 +78,25 @@ void poinsot_target(const poinsot_model *m, const double *qm, const double *q_re
 
 /* 参考 -> 目标 -> 逆解,成功才提交 */
 static int finish(const poinsot_model *m, poinsot_state *st, const sr_state *srs, const double *qm,
-                  const double *seed, double *q_out) {
+                  const double *seed, int engaging, double *q_out) {
     const int n = m->ik.n;
     double qc[N] = {0}, T[16], q[N] = {0};
     pik_info info;
     for (int i = 0; i < n; i++) qc[i] = clampd(srs->q[i], m->ik.lower[i], m->ik.upper[i]);
     poinsot_target(m, qm, qc, T);
-    pik__solve(&m->ik, T, seed, srs->q, 0.0, &m->sr.f, ELBOW_WEIGHT, q, &info);
+    double cost = pik__solve(&m->ik, T, seed, srs->q, 0.0, &m->sr.f, ELBOW_WEIGHT, !engaging, q, &info);
+    if (engaging) {
+        /* 大角差时从当前位出发可能停在局部极小值。用同一分支的构型参考复核，仅接合时计算。 */
+        double alt[N];
+        pik_info other;
+        const double c = pik__solve(&m->ik, T, qc, srs->q, 0., &m->sr.f, ELBOW_WEIGHT, 0, alt, &other);
+        if (isfinite(c) && (!isfinite(cost) || c + 1e-12 < cost)) {
+            memcpy(q, alt, n * sizeof(double));
+            info = other;
+            cost = c;
+        }
+    }
+    if (!isfinite(cost)) return SR_ERR_SOLVE;
     for (int i = 0; i < n; i++) if (!isfinite(q[i])) return SR_ERR_SOLVE;
     st->sr = *srs;
     memcpy(st->q, q, sizeof(double) * n);
@@ -159,6 +173,7 @@ int poinsot_engage(const poinsot_model *m, poinsot_state *st, const double *qm, 
     if (rc != SR_OK) return rc;
     const int n = K->n, el = s->f.el;
     const double qs = s->f.q_straight, lo = K->lower[el], hi = K->upper[el];
+    if (!q_seed && st->engaged) q_seed = st->q;
     double base[N] = {0};
     for (int i = 0; i < n; i++) {
         double v = q_seed ? q_seed[i] : 0.0;
@@ -247,11 +262,9 @@ int poinsot_engage(const poinsot_model *m, poinsot_state *st, const double *qm, 
     memset(&srs, 0, sizeof srs);
     memcpy(srs.q, base, sizeof base);
     for (int i = 0; i <= el; i++) srs.q[i] = sol[best][i];
-    rc = sr_step(s, &srs, qm, m->iters_engage, NULL);
+    rc = sr__step(s, &srs, qm, m->iters_engage, NULL, 0);
     if (rc != SR_OK) return rc;
-    double seed[N];
-    for (int i = 0; i < n; i++) seed[i] = clampd(srs.q[i], K->lower[i], K->upper[i]);
-    return finish(m, st, &srs, qm, seed, q_out);
+    return finish(m, st, &srs, qm, base, 1, q_out);
 }
 
 int poinsot_step(const poinsot_model *m, poinsot_state *st, const double *qm, double *q_out) {
@@ -259,5 +272,5 @@ int poinsot_step(const poinsot_model *m, poinsot_state *st, const double *qm, do
     sr_state srs = st->sr;
     int rc = sr_step(&m->sr, &srs, qm, m->iters_ref, NULL);
     if (rc != SR_OK) return rc;
-    return finish(m, st, &srs, qm, st->q, q_out);
+    return finish(m, st, &srs, qm, st->q, 0, q_out);
 }

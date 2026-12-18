@@ -21,7 +21,7 @@ from .pose_ik import PoseIK, L_mu_for, default_budget_deg, default_weights
 from .shape_ref import ShapeRef
 from .wrist_map import WristMap
 
-_ELBOW_WEIGHT = 1.5
+_ELBOW_WEIGHT = 0.5
 
 
 @dataclass
@@ -39,7 +39,7 @@ class PoinsotConfig:
     engage_tol: float = 1e-4        # 接合选支代价容差
     L: float | None = None          # 位置/姿态换算长度;None = 按从臂臂长自动(L_mu_for)
     mu: float | None = None
-    w_prev: float = 0.1             # 构型参考每拍"离上一帧近"项权重(肩奇异时压住 J1/J3 滑动;0 = 不用)。新增字段放末尾,保持位置参数兼容
+    w_prev: float = 0.1             # 肩肘固定连续项权重。跟踪另有阻尼零空间项。
 
 
 def resolve(master: ArmModel, follower: ArmModel, cfg: PoinsotConfig, R_b=None):
@@ -103,10 +103,16 @@ class Poinsot:
     def engaged(self):
         return self.q is not None
 
-    def _finish(self, qm, qr, seed):
+    def _finish(self, qm, qr, seed, *, engaging=False):
         target = self.wm(qm, np.clip(qr, self.lo, self.hi))
-        q = self.ik.solve(target, seed, qr,
-                          elbow=(self.F.S, self.F.el, _ELBOW_WEIGHT))
+        elbow = (self.F.S, self.F.el, _ELBOW_WEIGHT)
+        q, cost = self.ik._solve(target, seed, qr, elbow=elbow, tracking=not engaging)
+        if engaging:  # 仅接合时复核，跟踪每拍只做一次末端逆解
+            alt, c = self.ik._solve(target, np.clip(qr, self.lo, self.hi), qr, elbow=elbow)
+            if np.isfinite(c) and (not np.isfinite(cost) or c + 1e-12 < cost):
+                q, cost = alt, c
+        if not np.isfinite(cost):
+            raise RuntimeError("末端逆解代价非有限")
         if not np.all(np.isfinite(q)):
             raise RuntimeError("末端逆解结果非有限")
         result = q.copy()
@@ -114,11 +120,16 @@ class Poinsot:
         return result
 
     def engage(self, qm, q_seed=None):
-        """接合:多分支选构型参考分支并收敛,再逆解一次。q_seed = 从臂当前关节角(可省略)。"""
+        """以当前从臂角选支并开始逆解。省略时沿用上一拍最终解，首次默认限位内零位。"""
         qm = np.asarray(qm, float)
-        seed = np.zeros(self.n) if q_seed is None else np.asarray(q_seed, float)
-        qr = self.sr.engage(qm, np.clip(seed, self.lo, self.hi), iters=self.cfg.iters_engage)
-        return self._finish(qm, qr, np.clip(qr, self.lo, self.hi))
+        if q_seed is None:
+            q_seed = self.q if self.engaged else np.zeros(self.n)
+        seed = np.asarray(q_seed, float)
+        if seed.shape != (self.n,) or not np.all(np.isfinite(seed)):
+            raise ValueError("从臂接合角度的维数或数值无效")
+        seed = np.clip(seed, self.lo, self.hi)
+        qr = self.sr.engage(qm, seed, iters=self.cfg.iters_engage)
+        return self._finish(qm, qr, seed, engaging=True)
 
     def step(self, qm):
         if self.q is None:

@@ -8,6 +8,8 @@
      u = (E − S)/|E − S| 上臂方向,f = (W − E)/|W − E| 前臂方向,a = 肘铰轴,R = 末端姿态,
      k = 铰轴对齐符号(两臂肘都离各自伸直点 > 10° 且 k·cos(a_m, a_f) > 0.5 时锁定)。
 
+跟踪时两步均使用本层起点雅可比，按阻尼零空间矩阵惩罚相对上一拍的关节运动。
+
 为什么分两步:手够不着(腕贴限位)时,联合代价会让肩肘去补手 → 肘被拉过伸直点、参考翻支。
 分两步后肩肘只看形状,腕在限位内尽量对齐手,够不着的部分留成手部误差。
 """
@@ -17,7 +19,7 @@ import numpy as np
 
 from .arm_model import ArmModel, FastArm
 from .geometry import _unit_jac, cross_rows, so3_log
-from .pose_ik import box_qp
+from .pose_ik import box_qp, nullspace_prior
 
 
 def _unit_dot(a, b):
@@ -86,38 +88,42 @@ class ShapeRef:
             J = np.vstack([J, self.w_hinge * Ja])
         return e, J
 
-    def _arm_residual_prev(self, q, u_d, f_d, h_d, q_prev):
-        e, J = self._arm_residual(q, u_d, f_d, h_d)
-        m = self.F.el + 1
-        Jp = np.zeros((m, self.n))
-        Jp[:, :m] = self.w_prev * np.eye(m)
-        delta = q_prev - q
-        return np.concatenate([e, self.w_prev * delta[:m]]), np.vstack([J, Jp])
-
     def _hand_residual(self, q, R_d):
         """第二步:末端姿态。"""
         O, Z, tip, R, E, W = self.ff.fk(q)
         return so3_log(R_d @ R.T), Z.T
 
-    def _lm(self, q, res, lo, hi):
+    def _lm(self, q, res, lo, hi, active=slice(None), w_prev=0., tracking=False):
         """盒约束 LM(与 pose_ik 同一个 box_qp)。不能先解无约束步再裁剪:关节贴限位时其余关节的步长按"它还能动"算,
         整步失效、LM 反复拒绝,误差积压到离开限位那一拍一次释放。"""
         e, J = res(q)
-        cost, lam = e @ e, 1e-4
+        task_cost = cost = e @ e
+        prior = np.zeros((self.n, self.n))
+        block = prior[active, active]
+        if tracking:
+            block[:] = 1.5 * nullspace_prior(J[:, active], .4)
+        block += w_prev**2 * np.eye(len(block))
+        if not np.all(np.isfinite(prior)):
+            raise ValueError("连续项权重非有限")
+        start, lam = q, 1e-4
         for _ in range(self.iters):
-            H = J.T @ J + lam * np.eye(self.n)
-            g = J.T @ e
+            H = J.T @ J + prior + lam * np.eye(self.n)
+            g = J.T @ e + prior @ (start - q)
             low, high = lo - q, hi - q
             dq = box_qp(H, g, low, high)
             qn = q + dq
             en, Jn = res(qn)
-            if en @ en < cost:
-                q, e, J, cost, lam = qn, en, Jn, en @ en, max(lam * 0.3, 1e-8)
+            task = en @ en
+            delta = start - qn
+            cn = task + delta @ prior @ delta
+            if cn < cost:
+                task_cost = task
+                q, e, J, cost, lam = qn, en, Jn, cn, max(lam * 0.3, 1e-8)
                 if np.max(np.abs(dq)) < 1e-7:
                     break
             else:
                 lam = min(lam * 10, 1e3)
-        return q, cost
+        return q, task_cost
 
     # ---------------------------------------------------------------- 接合:多分支候选
     def _wrap_arm(self, s):
@@ -245,7 +251,7 @@ class ShapeRef:
         saved = (self.q, self.k_hinge, self.err_arm, self.err_hand, self.err)
         self.q, self.k_hinge, self.iters = start, None, iters
         try:
-            return self(qm)
+            return self._step(qm, tracking=False)
         except Exception:
             self.q, self.k_hinge, self.err_arm, self.err_hand, self.err = saved   # 末步失败:恢复接合前状态(与 C 一致)
             raise
@@ -254,6 +260,9 @@ class ShapeRef:
 
     # ---------------------------------------------------------------- 每拍
     def __call__(self, qm, *, max_step=None):
+        return self._step(qm, max_step=max_step)
+
+    def _step(self, qm, *, max_step=None, tracking=True):
         if max_step is not None and (not np.isfinite(max_step) or max_step < 0):
             raise ValueError("max_step 应为有限非负数")
         u_d, f_d, R_d = self.master_dirs(qm)
@@ -271,9 +280,8 @@ class ShapeRef:
         if max_step is not None:
             lo = np.maximum(lo, q0 - max_step)
             hi = np.minimum(hi, q0 + max_step)
-        q, c_aug = self._lm(q0, lambda x: self._arm_residual_prev(x, u_d, f_d, h_d, q0), lo, hi)
-        e_arm = self._arm_residual(q, u_d, f_d, h_d)[0]
-        c_arm = float(e_arm @ e_arm)                             # 报告的形状残差不含上一帧项
+        q, c_arm = self._lm(q0, lambda x: self._arm_residual(x, u_d, f_d, h_d),
+                                      lo, hi, slice(el + 1), self.w_prev, tracking)
         lock = None
         if a_m is not None and self.k_hinge is None and \
                 abs(float(qm[self.M.el]) - self.M.q_el_straight) > self.BEND_LOCK and \
@@ -283,8 +291,9 @@ class ShapeRef:
                 lock = k
         # ② 在同一帧限位盒内固定肩肘,用腕对齐手部姿态。
         lo[:el + 1] = hi[:el + 1] = q[:el + 1]
-        q, c_hand = self._lm(q, lambda x: self._hand_residual(x, R_d), lo, hi)
-        if not (np.all(np.isfinite(q)) and np.isfinite(c_aug) and np.isfinite(c_arm) and np.isfinite(c_hand)):
+        q, c_hand = self._lm(q, lambda x: self._hand_residual(x, R_d),
+                                        lo, hi, slice(el + 1, None), tracking=tracking)
+        if not (np.all(np.isfinite(q)) and np.isfinite(c_arm) and np.isfinite(c_hand)):
             raise RuntimeError("构型参考求解结果非有限(本拍不提交,状态保持上一拍)")   # 与 C sr_step 返回 SR_ERR_SOLVE 一致
         self.q = q                                               # 整拍成功才提交状态(含铰轴符号锁定)
         if lock is not None:

@@ -222,10 +222,30 @@ static void box_qp(int n, const double H[N][N], const double *g, const double *l
     }
 }
 
+/* P = eps² (JᵀJ + eps² I)^(-1)，只取本层参与求解的列。
+   从 I 逐行做 Sherman-Morrison 更新，调用方传入零矩阵。每层固定使用同一矩阵。 */
+void pik__nullspace(int rows, double J[][N], int first, int end, double eps, double weight, double P[N][N]) {
+    for (int i = first; i < end; i++) P[i][i] = 1.0;
+    for (int r = 0; r < rows; r++) {
+        double v[N] = {0}, denom = eps * eps;
+        for (int i = first; i < end; i++) {
+            for (int j = first; j < end; j++) v[i] += P[i][j] * J[r][j];
+            denom += J[r][i] * v[i];
+        }
+        for (int i = first; i < end; i++)
+            for (int j = first; j < end; j++)
+                P[i][j] -= v[i] * v[j] / denom;
+    }
+    for (int i = first; i < end; i++)
+        for (int j = first; j < end; j++) P[i][j] *= weight;
+}
+
 static double prior_cost(const pik_model *m, const double *q, const double *q_ref,
-                         const double *q_seed, double continuity) {
+                         const double *q_seed, double continuity, double P[N][N]) {
     double s = 0.0;
-    for (int i = 0; i < m->n; i++) { double d = q_ref[i] - q[i]; s += m->P[i] * d * d; }
+    for (int i = 0; i < m->n; i++)
+        for (int j = 0; j < m->n; j++)
+            s += (q_ref[i] - q[i]) * P[i][j] * (q_ref[j] - q[j]);
     if (continuity) {
         double d2 = 0.0;
         for (int i = 0; i < m->n; i++) { double d = q_seed[i] - q[i]; d2 += d * d; }
@@ -234,8 +254,8 @@ static double prior_cost(const pik_model *m, const double *q, const double *q_re
     return s;
 }
 
-void pik__solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
-                double continuity, const sr_arm *arm, double elbow_weight,
+double pik__solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
+                double continuity, const sr_arm *arm, double elbow_weight, int tracking,
                 double *q_out, pik_info *info) {
     const int n = m->n;
     double lo[N], hi[N], q[N], e[MAX_ROWS], J[MAX_ROWS][N], en[MAX_ROWS], Jn[MAX_ROWS][N], qn[N];
@@ -261,27 +281,35 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
         }
         q[i] = q_seed[i] < lo[i] ? lo[i] : (q_seed[i] > hi[i] ? hi[i] : q_seed[i]);
     }
+    /* 跟踪时只加强弱方向上对本拍参考的约束，不改变帧间连续项。 */
+    double P[N][N] = {0};
+    if (tracking) {
+        pose_eval(m, q_ref, T, &task, e, J);
+        pik__nullspace(rows, J, 0, n, 0.1, 0.1, P);
+    }
+    for (int i = 0; i < n; i++) P[i][i] += m->P[i];
     pose_eval(m, q, T, &task, e, J);
     double cost = 0.0;
     for (int r = 0; r < rows; r++) cost += e[r] * e[r];
-    cost += prior_cost(m, q, q_ref, q_seed, continuity);
+    cost += prior_cost(m, q, q_ref, q_seed, continuity, P);
     double lam = 1e-4;
     int it = 0;
     for (; it < m->iters; it++) {
         double g[N], H[N][N], l[N], u[N], dq[N];
         for (int i = 0; i < n; i++) {             /* 末端、构型参考、帧间连续项的负梯度 */
-            double v = m->P[i] * (q_ref[i] - q[i]);
+            double v = 0.0;
+            for (int j = 0; j < n; j++) v += P[i][j] * (q_ref[j] - q[j]);
             for (int r = 0; r < rows; r++) v += J[r][i] * e[r];
             if (continuity) v += continuity * (q_seed[i] - q[i]);
             g[i] = v;
         }
-        for (int i = 0; i < n; i++) {             /* H = J^T J + diag(P) + (continuity + lam) I */
+        for (int i = 0; i < n; i++) {             /* H = J^T J + P + (continuity + lam) I */
             for (int j = i; j < n; j++) {
                 double v = 0.0;
                 for (int r = 0; r < rows; r++) v += J[r][i] * J[r][j];
-                H[i][j] = H[j][i] = v;
+                H[i][j] = H[j][i] = v + P[i][j];
             }
-            H[i][i] += m->P[i] + continuity + lam;
+            H[i][i] += continuity + lam;
             l[i] = lo[i] - q[i]; u[i] = hi[i] - q[i];
         }
         box_qp(n, H, g, l, u, dq);
@@ -290,7 +318,7 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
         pose_eval(m, qn, T, &task, en, Jn);
         double cn = 0.0;
         for (int r = 0; r < rows; r++) cn += en[r] * en[r];
-        cn += prior_cost(m, qn, q_ref, q_seed, continuity);
+        cn += prior_cost(m, qn, q_ref, q_seed, continuity, P);
         if (cn < cost) {                          /* LM:代价下降就接受并减小阻尼,否则增大阻尼重试 */
             memcpy(q, qn, sizeof(double) * n);
             memcpy(e, en, sizeof e[0] * rows);
@@ -308,16 +336,17 @@ void pik__solve(const pik_model *m, const double T[16], const double *q_seed, co
         info->rot_err = sqrt(e[3] * e[3] + e[4] * e[4] + e[5] * e[5]);
         info->iters = it;
     }
+    return cost;
 }
 
 void pik_solve(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
                double *q_out, pik_info *info) {
-    pik__solve(m, T, q_seed, q_ref, 0.0, NULL, 0.0, q_out, info);
+    pik__solve(m, T, q_seed, q_ref, 0.0, NULL, 0.0, 0, q_out, info);
 }
 
 void pik_solve_with_continuity(const pik_model *m, const double T[16], const double *q_seed, const double *q_ref,
                                double continuity, double *q_out, pik_info *info) {
-    pik__solve(m, T, q_seed, q_ref, continuity, NULL, 0.0, q_out, info);
+    pik__solve(m, T, q_seed, q_ref, continuity, NULL, 0.0, 0, q_out, info);
 }
 
 /* ---------------------------------------------------------------- 供 shape_ref.c 复用(不改变上面任何逻辑) */

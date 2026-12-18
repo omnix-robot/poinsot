@@ -7,10 +7,11 @@
 #include <string.h>
 
 #define N PIK_MAXN
-#define MAXR (9 + N)
+#define MAXR 9
 
 /* pose_ik.c 导出的同一份 box_qp 与 so3_log */
 void pik__box_qp(int n, const double H[PIK_MAXN][PIK_MAXN], const double *g, const double *lo, const double *hi, double *x);
+void pik__nullspace(int rows, double J[][N], int first, int end, double eps, double weight, double P[N][N]);
 void pik__so3_log(const double *R, double *w);
 
 static void mat3_mul(const double *A, const double *B, double *C) {
@@ -93,7 +94,6 @@ typedef struct {
     double ud[3], fd[3], hd[3];
     int use_h;
     double Rd[9];
-    double qprev[N];                    /* 每拍第一层"离上一帧近"项的参照(上一拍构型参考) */
 } ctx_t;
 
 typedef int (*res_fn)(const ctx_t *c, const double *q, double *e, double J[MAXR][N]);
@@ -131,17 +131,6 @@ static int arm_res(const ctx_t *c, const double *q, double *e, double J[MAXR][N]
     return 9;
 }
 
-static int arm_res_prev(const ctx_t *c, const double *q, double *e, double J[MAXR][N]) {
-    const int m = arm_res(c, q, e, J), n = c->s->f.k.n, el = c->s->f.el;
-    const double w = c->s->w_prev;
-    for (int i = 0; i <= el; i++) {
-        for (int j = 0; j < n; j++) J[m + i][j] = 0.0;
-        J[m + i][i] = w;
-        e[m + i] = w * (c->qprev[i] - q[i]);
-    }
-    return m + el + 1;
-}
-
 /* 第二步:末端姿态 */
 static int hand_res(const ctx_t *c, const double *q, double *e, double J[MAXR][N]) {
     const sr_arm *f = &c->s->f;
@@ -156,12 +145,21 @@ static int hand_res(const ctx_t *c, const double *q, double *e, double J[MAXR][N
     return 3;
 }
 
-/* 盒约束 LM(与 ShapeRef._lm 相同):H = J^T J + lam I,步长由 box_qp 在 [lo - q, hi - q] 内求 */
-static double lm(int n, double *q, res_fn res, const ctx_t *c, const double *lo, const double *hi, int iters) {
+/* 盒约束 LM(与 ShapeRef._lm 相同):H = J^T J + P + lam I,步长由 box_qp 在 [lo - q, hi - q] 内求 */
+static double lm(int n, double *q, res_fn res, const ctx_t *c, const double *lo, const double *hi, int iters,
+                 double w_prev, int tracking) {
     double e[MAXR], J[MAXR][N], en[MAXR], Jn[MAXR][N], qn[N];
     int m = res(c, q, e, J);
     double cost = 0.0, lam = 1e-4;
     for (int r = 0; r < m; r++) cost += e[r] * e[r];
+    const int first = res == arm_res ? 0 : c->s->f.el + 1;
+    const int end = res == arm_res ? c->s->f.el + 1 : n;
+    double P[N][N] = {0};
+    if (tracking) pik__nullspace(m, J, first, end, 0.4, 1.5, P);
+    if (!isfinite(w_prev * w_prev)) return NAN;
+    for (int i = first; i < end; i++) P[i][i] += w_prev * w_prev;
+    double start[N], task_cost = cost;
+    memcpy(start, q, n * sizeof(double));
     for (int it = 0; it < iters; it++) {
         double H[N][N], g[N], l[N], u[N], dq[N];
         for (int i = 0; i < n; i++) {
@@ -176,13 +174,24 @@ static double lm(int n, double *q, res_fn res, const ctx_t *c, const double *lo,
             H[i][i] += lam;
             l[i] = lo[i] - q[i]; u[i] = hi[i] - q[i];
         }
+        for (int i = first; i < end; i++)
+            for (int j = first; j < end; j++) {
+                H[i][j] += P[i][j];
+                g[i] += P[i][j] * (start[j] - q[j]);
+            }
         pik__box_qp(n, (const double (*)[N])H, g, l, u, dq);
         double step = 0.0;
         for (int i = 0; i < n; i++) { qn[i] = q[i] + dq[i]; if (fabs(dq[i]) > step) step = fabs(dq[i]); }
         res(c, qn, en, Jn);
         double cn = 0.0;
         for (int r = 0; r < m; r++) cn += en[r] * en[r];
+        const double task = cn;
+        for (int i = first; i < end; i++) {
+            const double d = start[i] - qn[i];
+            for (int j = first; j < end; j++) cn += d * P[i][j] * (start[j] - qn[j]);
+        }
         if (cn < cost) {
+            task_cost = task;
             memcpy(q, qn, sizeof(double) * n);
             memcpy(e, en, sizeof e);
             memcpy(J, Jn, sizeof J);
@@ -193,7 +202,7 @@ static double lm(int n, double *q, res_fn res, const ctx_t *c, const double *lo,
             lam = lam * 10.0 < 1e3 ? lam * 10.0 : 1e3;
         }
     }
-    return cost;
+    return task_cost;  /* 对外报告纯任务误差 */
 }
 
 static int arm_ok(const sr_arm *a) {
@@ -222,7 +231,8 @@ int sr_check(const sr_model *s) {
     return SR_OK;
 }
 
-int sr_step(const sr_model *s, sr_state *st, const double *qm, int iters, double *q_out) {
+/* 仅跟踪使用阻尼零空间项。 */
+int sr__step(const sr_model *s, sr_state *st, const double *qm, int iters, double *q_out, int tracking) {
     const sr_arm *M = &s->m, *F = &s->f;
     if (iters <= 0) return SR_ERR_ITERS;
     if (!finite_n(qm, M->k.n) || !finite_n(st->q, F->k.n)) return SR_ERR_INPUT;
@@ -261,14 +271,7 @@ int sr_step(const sr_model *s, sr_state *st, const double *qm, int iters, double
         hi[i] = F->k.upper[i];
         q[i] = st->q[i] < lo[i] ? lo[i] : (st->q[i] > hi[i] ? hi[i] : st->q[i]);
     }
-    memcpy(c.qprev, q, sizeof(double) * n);
-    const double c_aug = lm(n, q, arm_res_prev, &c, lo, hi, iters);
-    double c_arm = 0.0;                              /* 报告的形状残差不含上一帧项 */
-    {
-        double ea[MAXR], Ja[MAXR][N];
-        const int ma = arm_res(&c, q, ea, Ja);
-        for (int r = 0; r < ma; r++) c_arm += ea[r] * ea[r];
-    }
+    double c_arm = lm(n, q, arm_res, &c, lo, hi, iters, s->w_prev, tracking);
     if (c.use_h && st->k_hinge == 0 &&
         fabs(qm[M->el] - M->q_straight) > s->bend_lock && fabs(q[el] - F->q_straight) > s->bend_lock) {
         double Of[N][3], Zf[N][3], Rtf[9], Ef[3], Wf[3];
@@ -278,14 +281,18 @@ int sr_step(const sr_model *s, sr_state *st, const double *qm, int iters, double
     }
     /* ② 在同一帧限位盒内固定肩肘,用腕对齐手部姿态。 */
     for (int i = 0; i <= el; i++) lo[i] = hi[i] = q[i];
-    double c_hand = lm(n, q, hand_res, &c, lo, hi, iters);
-    if (!finite_n(q, n) || !isfinite(c_aug) || !isfinite(c_arm) || !isfinite(c_hand)) return SR_ERR_SOLVE;   /* 不提交,保留上一拍 */
+    double c_hand = lm(n, q, hand_res, &c, lo, hi, iters, 0, tracking);
+    if (!finite_n(q, n) || !isfinite(c_arm) || !isfinite(c_hand)) return SR_ERR_SOLVE;   /* 不提交,保留上一拍 */
     memcpy(st->q, q, sizeof(double) * n);           /* 整拍成功才提交状态 */
     if (lock) st->k_hinge = lock;
     st->err_arm = sqrt(c_arm);
     st->err_hand = sqrt(c_hand);
     if (q_out && q_out != st->q) memcpy(q_out, q, sizeof(double) * n);
     return SR_OK;
+}
+
+int sr_step(const sr_model *s, sr_state *st, const double *qm, int iters, double *q_out) {
+    return sr__step(s, st, qm, iters, q_out, 1);
 }
 
 /* 接合选支用:只解第一层(肩肘),不锁铰轴符号、不解腕(与 ShapeRef._arm_stage 相同)。q0 应已在限位内。 */
@@ -315,7 +322,7 @@ int sr_arm_stage(const sr_model *s, const double *qm, const double *q0, int iter
     }
     double q[N];
     memcpy(q, q0, sizeof(double) * n);
-    double cost = lm(n, q, arm_res, &c, F->k.lower, F->k.upper, iters);
+    double cost = lm(n, q, arm_res, &c, F->k.lower, F->k.upper, iters, 0, 0);
     if (!finite_n(q, n) || !isfinite(cost)) return SR_ERR_SOLVE;
     memcpy(q_out, q, sizeof(double) * n);
     if (cost_out) *cost_out = cost;

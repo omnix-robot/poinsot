@@ -190,6 +190,8 @@ class PoinsotC:
         qm = np.ascontiguousarray(qm, float)
         q = np.empty(self.n)
         seed = None if q_seed is None else np.ascontiguousarray(q_seed, float)
+        if seed is not None and (seed.shape != (self.n,) or not np.all(np.isfinite(seed))):
+            raise ValueError("从臂接合角度的维数或数值无效")
         rc = self._lib.poinsot_engage(C.byref(self._m), C.byref(self._st), qm.ctypes.data_as(dp),
                                      None if seed is None else seed.ctypes.data_as(dp), q.ctypes.data_as(dp))
         return self._ret(rc, q)

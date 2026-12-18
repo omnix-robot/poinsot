@@ -6,6 +6,7 @@
  *   ① J1..J肘: min |u_f - R_b u_m|^2 + |f_f - R_b f_m|^2 + w_h^2 |a_f - k R_b a_m|^2
  *   ② 固定 J1..J肘,腕在真实限位内: min |log(R_b R_m R_hand R_f(q)^T)|^2
  *   u = (E - S)/|E - S|,f = (W - E)/|W - E|,a = 肘铰轴,R = 末端姿态;k = 铰轴对齐符号(两臂都明显弯肘时锁定)。
+ * 跟踪时两步均使用本层起点雅可比，按阻尼零空间矩阵惩罚相对上一拍的关节运动。
  * 不需要关节对应表和示教:常量(S、E/W 局部坐标、伸直点、R_b、R_hand)都从两臂 URDF 与基座安装角求出。
  */
 #ifndef SHAPE_REF_H
@@ -33,7 +34,7 @@ typedef struct {
     double Rhand[9];                    /* 手部约定(中立腕对齐时 C_m^T C_f,否则单位阵) */
     double w_hinge;                     /* 铰轴项权重(默认 0.3;0 = 不用) */
     double bend_lock;                   /* 两臂肘离伸直点都超过它才锁定铰轴符号(默认 10°) */
-    double w_prev;                      /* 每拍第一层"离上一帧近"项权重(默认 0.1;0 = 不用;肩奇异时压住 J1/J3 滑动) */
+    double w_prev;                      /* 肩肘固定连续项权重，默认 0.1。跟踪另有阻尼零空间项。 */
 } sr_model;
 
 typedef struct {

@@ -65,6 +65,12 @@ def box_qp(H, g, lo, hi):
     return x
 
 
+def nullspace_prior(J, eps):
+    """沿弱奇异方向给予较高代价，每次求解只计算一次。"""
+    I = np.eye(J.shape[1])
+    return np.linalg.solve(J.T @ J + eps**2 * I, eps**2 * I)
+
+
 class PoseIK:
     """fk: q → (O, Z, tip, R, ...)(各关节原点、转轴、末端位置、末端姿态,基座系),例如 FastArm(model).fk。"""
 
@@ -106,6 +112,10 @@ class PoseIK:
 
     def solve(self, T, q_seed, q_ref, *, continuity=0.0, max_step=None, elbow=None):
         """elbow 可选 (肩心, 肘关节下标, 方向权重)，max_step 为单帧每轴增量 [rad]。"""
+        return self._solve(T, q_seed, q_ref, continuity=continuity, max_step=max_step, elbow=elbow)[0]
+
+    def _solve(self, T, q_seed, q_ref, *, continuity=0.0, max_step=None, elbow=None, tracking=False):
+        """返回关节解及其完整代价，便于接合时比较同一目标的两个初值。"""
         q_ref = np.asarray(q_ref, float)
         q_seed = np.asarray(q_seed, float)
         lo, hi = self.box(q_ref)
@@ -124,25 +134,27 @@ class PoseIK:
             direction = unit(self.fk(q_ref)[4] - shoulder)
             task = (shoulder, joint_count, direction, weight)
             evaluate = lambda q, T: self._pose_residual(q, T, task)
-        P = self.P
+        P = np.diag(self.P)
+        if tracking:
+            P += .1 * nullspace_prior(evaluate(q_ref, T)[1], .1)
         q = np.clip(q_seed, lo, hi)
         e, J = evaluate(q, T)
-        cost = e @ e + (q_ref - q) @ (P * (q_ref - q))
+        cost = e @ e + (q_ref - q) @ (P @ (q_ref - q))
         if continuity:
             delta = q_seed - q
             cost += continuity * (delta @ delta)
-        regularization = np.diag(P + continuity)
+        regularization = P + continuity * np.eye(self.n)
         identity = np.eye(self.n)
         lam = 1e-4
         for _ in range(self.iters):
-            g = J.T @ e + P * (q_ref - q)                   # 负梯度
+            g = J.T @ e + P @ (q_ref - q)                   # 负梯度
             if continuity:
                 g += continuity * (q_seed - q)
             H = J.T @ J + regularization + lam * identity
             dq = box_qp(H, g, lo - q, hi - q)
             qn = q + dq
             en, Jn = evaluate(qn, T)
-            cn = en @ en + (q_ref - q - dq) @ (P * (q_ref - q - dq))
+            cn = en @ en + (q_ref - q - dq) @ (P @ (q_ref - q - dq))
             if continuity:
                 delta = q_seed - qn
                 cn += continuity * (delta @ delta)
@@ -152,4 +164,4 @@ class PoseIK:
                     break
             else:                                           # 否则增大阻尼重试
                 lam = min(lam * 10.0, 1e3)
-        return q
+        return q, cost

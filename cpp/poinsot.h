@@ -43,7 +43,9 @@ typedef struct {
 int poinsot_check(const poinsot_model *m);
 
 /* 接合(开始跟随或重新接合时调用一次):多分支候选选构型参考分支,再按 iters_engage 收敛,然后逆解一次。
- * q_seed:从臂当前关节角(可为 NULL,则用限位内零位);结果写 q_out。失败时返回错误码,st 不变。 */
+ * 首次使用请将 st 清零。q_seed 为从臂当前关节角，用于选支和末端逆解初值。
+ * NULL 表示沿用该状态上一拍的最终解，尚无解才用限位内零位。实机优先传入新鲜反馈。
+ * 接合时用该支的参考解复核代价。结果写 q_out。失败时返回错误码,st 不变。 */
 int poinsot_engage(const poinsot_model *m, poinsot_state *st, const double *qm, const double *q_seed, double *q_out);
 
 /* 每拍以各自的上一拍解热启动构型参考与末端逆解。失败时返回错误码，st 与 q_out 不变。 */
